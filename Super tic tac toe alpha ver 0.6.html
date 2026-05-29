@@ -1,0 +1,735 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Super Tic Tac Toe</title>
+<style>
+body{
+  margin:0;
+  font-family:Arial,sans-serif;
+  background:linear-gradient(135deg,#141e30,#243b55);
+  color:white;
+  padding:20px;
+}
+
+h1,h2,h3{
+  text-align:center;
+}
+
+.container{
+  display:flex;
+  flex-wrap:wrap;
+  gap:20px;
+  justify-content:center;
+}
+
+.panel{
+  background:rgba(255,255,255,0.1);
+  border-radius:16px;
+  padding:16px;
+  width:420px;
+}
+
+button,select{
+  padding:10px;
+  border:none;
+  border-radius:10px;
+  margin:5px;
+  font-weight:bold;
+  cursor:pointer;
+}
+
+.board{
+  display:grid;
+  gap:8px;
+  justify-content:center;
+  margin-top:15px;
+}
+
+.cell{
+  width:72px;
+  height:72px;
+  background:#102033;
+  border:2px solid #3d5a80;
+  border-radius:12px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  font-size:36px;
+  font-weight:bold;
+  cursor:pointer;
+  position:relative;
+}
+
+.cell.blocked{
+  background:#555000;
+}
+
+.cell.useless::after{
+  content:'✖';
+  position:absolute;
+  top:4px;
+  right:6px;
+  color:red;
+  font-size:18px;
+}
+
+.invulnerable{
+  box-shadow:0 0 15px gold;
+}
+
+.red{color:#ff5555;}
+.blue{color:#66aaff;}
+.green{color:#66ff66;}
+.yellow{color:#ffe066;}
+
+.playerCard{
+  padding:10px;
+  margin-bottom:8px;
+  border-radius:10px;
+  background:rgba(255,255,255,0.08);
+}
+
+.active{
+  border:2px solid white;
+}
+
+.instructions{
+  font-size:14px;
+  line-height:1.5;
+}
+</style>
+</head>
+<body>
+
+<h1>⚡ Super Tic Tac Toe ⚡</h1>
+
+<div class="container">
+
+<div class="panel">
+<h2>Game Setup</h2>
+
+<label>Players:</label>
+<select id="playerCount">
+<option value="2">2 Players (3x3)</option>
+<option value="3">3 Players (4x4)</option>
+<option value="4">4 Players (5x5)</option>
+</select>
+
+<div id="playerOptions"></div>
+
+<button onclick="startGame()">Start Game</button>
+
+<div class="instructions">
+<h3>Main Abilities</h3>
+
+<p><b>X-Terminate</b><br>
+Place 1 X then destroy 1 enemy shape.</p>
+
+<p><b>O Control</b><br>
+Place 1 O then move 1-2 enemy shapes.<br>
+You may move the first enemy shape, then choose whether to move a second one.</p>
+
+<p><b>Triangle Trap</b><br>
+Place 1 Triangle then disable 1 enemy shape.</p>
+
+<p><b>Diamond Defense</b><br>
+Protect 1 already placed Diamond then reserve 1 empty space.<br>
+Protected Diamonds cannot be destroyed, moved, or disabled.<br>
+Reserved spaces cannot be used by enemy players.</p>
+
+<h3>Second Abilities</h3>
+
+<p>Whenever an opponent gets 2 in a row, you unlock a second ability for your NEXT turn only.</p>
+
+<p><b>Double Trouble</b> (X/O/Triangle)<br>
+Place 2 shapes in one turn.</p>
+
+<p><b>Diamond Destruction</b><br>
+Place 1 Diamond then destroy 2 enemy shapes.</p>
+</div>
+</div>
+
+<div class="panel">
+<h2>Game</h2>
+
+<div id="players"></div>
+<div id="turnInfo"></div>
+
+<button id="abilityBtn">Use Main Ability</button>
+<button id="secondBtn">Use Second Ability</button>
+
+<div id="board" class="board"></div>
+
+<h3 id="message"></h3>
+</div>
+
+</div>
+
+<script>
+const SHAPES={
+  X:{symbol:'X',class:'red'},
+  O:{symbol:'O',class:'blue'},
+  Triangle:{symbol:'▲',class:'green'},
+  Diamond:{symbol:'◆',class:'yellow'}
+};
+
+let players=[];
+let board=[];
+let boardSize=3;
+let currentPlayer=0;
+let gameOver=false;
+let mode='normal';
+let pending=null;
+let secondCount=0;
+let destroyCount=0;
+let moveCount=0;
+
+function buildOptions(){
+  const count=parseInt(document.getElementById('playerCount').value);
+  const container=document.getElementById('playerOptions');
+
+  container.innerHTML='';
+
+  const shapeNames=['X','O','Triangle','Diamond'];
+
+  for(let i=0;i<count;i++){
+    let html=`<div><b>Player ${i+1}</b><br><select class="shapeSelect" id="shape${i}">`;
+
+    shapeNames.forEach(shape=>{
+      html+=`<option value="${shape}">${shape}</option>`;
+    });
+
+    html+='</select></div>';
+
+    container.innerHTML+=html;
+  }
+
+  document.querySelectorAll('.shapeSelect').forEach(select=>{
+    select.addEventListener('change',updateShapeAvailability);
+  });
+
+  updateShapeAvailability();
+}
+
+function updateShapeAvailability(){
+  const selects=document.querySelectorAll('.shapeSelect');
+
+  selects.forEach(select=>{
+    const current=select.value;
+
+    Array.from(select.options).forEach(option=>{
+      option.disabled=false;
+    });
+
+    selects.forEach(other=>{
+      if(other!==select){
+        Array.from(select.options).forEach(option=>{
+          if(option.value===other.value){
+            option.disabled=true;
+          }
+        });
+      }
+    });
+
+    select.value=current;
+  });
+}
+
+buildOptions();
+document.getElementById('playerCount').addEventListener('change',buildOptions);
+
+function startGame(){
+  gameOver=false;
+  currentPlayer=0;
+  mode='normal';
+
+  const count=parseInt(document.getElementById('playerCount').value);
+
+  boardSize=count===2?3:count===3?4:5;
+
+  players=[];
+
+  const used=new Set();
+
+  for(let i=0;i<count;i++){
+    const shape=document.getElementById(`shape${i}`).value;
+
+    if(used.has(shape)){
+      alert('Each shape can only be used once');
+      return;
+    }
+
+    used.add(shape);
+
+    players.push({
+      shape:shape,
+      usedAbility:false,
+      secondAbility:false,
+      usedSecondAbility:false
+    });
+  }
+
+  board=[];
+
+  for(let r=0;r<boardSize;r++){
+    let row=[];
+
+    for(let c=0;c<boardSize;c++){
+      row.push({
+        owner:null,
+        useless:false,
+        invulnerable:false,
+        blockedBy:null
+      });
+    }
+
+    board.push(row);
+  }
+
+  renderBoard();
+  updateUI();
+
+  document.getElementById('message').textContent='';
+}
+
+function renderBoard(){
+  const boardDiv=document.getElementById('board');
+  boardDiv.innerHTML='';
+
+  boardDiv.style.gridTemplateColumns=`repeat(${boardSize},72px)`;
+
+  for(let r=0;r<boardSize;r++){
+    for(let c=0;c<boardSize;c++){
+      const cell=board[r][c];
+
+      const div=document.createElement('div');
+      div.className='cell';
+
+      if(cell.blockedBy!==null){
+        div.classList.add('blocked');
+      }
+
+      if(cell.owner!==null){
+        const player=players[cell.owner];
+
+        div.textContent=SHAPES[player.shape].symbol;
+        div.classList.add(SHAPES[player.shape].class);
+
+        if(cell.useless)div.classList.add('useless');
+        if(cell.invulnerable)div.classList.add('invulnerable');
+      }
+
+      div.onclick=()=>handleClick(r,c);
+
+      boardDiv.appendChild(div);
+    }
+  }
+}
+
+function updateUI(extra=''){
+  const playersDiv=document.getElementById('players');
+  playersDiv.innerHTML='';
+
+  players.forEach((p,i)=>{
+    const div=document.createElement('div');
+    div.className='playerCard';
+
+    if(i===currentPlayer){
+      div.classList.add('active');
+    }
+
+    div.innerHTML=`
+    <span class="${SHAPES[p.shape].class}">
+    <b>Player ${i+1}</b> (${p.shape})
+    </span><br>
+    Main Ability: ${p.usedAbility?'USED':'READY'}<br>
+    Second Ability: ${p.usedSecondAbility ? 'USED' : (p.secondAbility ? 'READY' : 'LOCKED')}
+    `;
+
+    playersDiv.appendChild(div);
+  });
+
+  document.getElementById('turnInfo').innerHTML=`
+  <h3>Player ${currentPlayer+1}'s Turn</h3>
+  <p>${extra}</p>
+  `;
+}
+
+function handleClick(r,c){
+  if(gameOver)return;
+
+  const cell=board[r][c];
+
+  if(mode==='normal'){
+    if(cell.owner!==null)return;
+    if(cell.blockedBy!==null && cell.blockedBy!==currentPlayer)return;
+
+    placeShape(r,c,currentPlayer);
+
+    if(secondCount>0){
+      secondCount--;
+
+      if(secondCount>0){
+        updateUI('Place one more shape');
+        return;
+      }
+    }
+
+    endTurn();
+  }
+
+  else if(mode==='x-place'){
+    if(cell.owner!==null)return;
+
+    placeShape(r,c,currentPlayer);
+    mode='x-delete';
+    updateUI('Destroy 1 enemy shape');
+  }
+
+  else if(mode==='x-delete'){
+    if(cell.owner===null)return;
+    if(cell.owner===currentPlayer)return;
+    if(cell.invulnerable)return;
+
+    removeShape(r,c);
+    endTurn();
+  }
+
+  else if(mode==='o-place'){
+    if(cell.owner!==null)return;
+    if(cell.blockedBy!==null && cell.blockedBy!==currentPlayer)return;
+
+    placeShape(r,c,currentPlayer);
+
+    moveCount=0;
+    pending=null;
+    mode='o-select';
+
+    updateUI('Select an enemy shape to move');
+    return;
+  }
+
+  else if(mode==='o-select'){
+    if(cell.owner===null)return;
+    if(cell.owner===currentPlayer)return;
+    if(cell.invulnerable)return;
+
+    pending={
+      owner:board[r][c].owner,
+      useless:board[r][c].useless,
+      invulnerable:board[r][c].invulnerable,
+      blockedBy:board[r][c].blockedBy,
+      fromR:r,
+      fromC:c
+    };
+
+    mode='o-destination';
+
+    updateUI('Choose an empty destination for the moved shape');
+    return;
+  }
+
+  else if(mode==='o-destination'){
+    if(cell.owner!==null)return;
+    if(cell.blockedBy!==null && cell.blockedBy!==pending.owner)return;
+
+    board[r][c]={
+      owner:pending.owner,
+      useless:pending.useless,
+      invulnerable:pending.invulnerable,
+      blockedBy:pending.blockedBy
+    };
+
+    board[pending.fromR][pending.fromC]={
+      owner:null,
+      useless:false,
+      invulnerable:false,
+      blockedBy:null
+    };
+
+    renderBoard();
+
+    moveCount++;
+
+    if(moveCount<2){
+      mode='o-continue';
+      updateUI('Move completed. Click an empty space to finish OR click an enemy shape to move another one.');
+    }
+    else{
+      endTurn();
+    }
+
+    return;
+  }
+
+  else if(mode==='o-continue'){
+    if(cell.owner===null){
+      endTurn();
+      return;
+    }
+
+    if(cell.owner===currentPlayer)return;
+    if(cell.invulnerable)return;
+
+    pending={
+      owner:board[r][c].owner,
+      useless:board[r][c].useless,
+      invulnerable:board[r][c].invulnerable,
+      blockedBy:board[r][c].blockedBy,
+      fromR:r,
+      fromC:c
+    };
+
+    mode='o-destination';
+
+    updateUI('Choose destination for second moved shape');
+    return;
+  }
+
+  else if(mode==='triangle-place'){
+    if(cell.owner!==null)return;
+
+    placeShape(r,c,currentPlayer);
+    mode='triangle-disable';
+    updateUI('Disable 1 enemy shape');
+  }
+
+  else if(mode==='triangle-disable'){
+    if(cell.owner===null)return;
+    if(cell.owner===currentPlayer)return;
+    if(cell.invulnerable)return;
+
+    board[r][c].useless=true;
+    renderBoard();
+    endTurn();
+  }
+
+  else if(mode==='diamond-place'){
+    if(cell.owner===null)return;
+    if(cell.owner!==currentPlayer)return;
+
+    const ownerShape=players[currentPlayer].shape;
+
+    if(ownerShape!=='Diamond')return;
+
+    board[r][c].invulnerable=true;
+    board[r][c].useless=false;
+
+    renderBoard();
+
+    mode='diamond-block';
+    updateUI('Choose empty space to reserve');
+  }
+
+  else if(mode==='diamond-block'){
+    if(cell.owner!==null)return;
+
+    board[r][c].blockedBy=currentPlayer;
+
+    renderBoard();
+    endTurn();
+  }
+
+  else if(mode==='diamond-destroy-place'){
+    if(cell.owner!==null)return;
+
+    placeShape(r,c,currentPlayer);
+
+    destroyCount=2;
+    mode='diamond-destroy';
+
+    updateUI('Destroy 2 enemy shapes');
+  }
+
+  else if(mode==='diamond-destroy'){
+    if(cell.owner===null)return;
+    if(cell.owner===currentPlayer)return;
+    if(cell.invulnerable)return;
+
+    removeShape(r,c);
+
+    destroyCount--;
+
+    if(destroyCount<=0){
+      endTurn();
+    }
+  }
+}
+
+function placeShape(r,c,player){
+  board[r][c].owner=player;
+
+  renderBoard();
+
+  if(checkWin(player)){
+    document.getElementById('message').textContent=`Player ${player+1} Wins!`;
+    gameOver=true;
+  }
+
+  unlockSecondAbilities(player);
+}
+
+function removeShape(r,c){
+  board[r][c]={
+    owner:null,
+    useless:false,
+    invulnerable:false,
+    blockedBy:null
+  };
+
+  renderBoard();
+}
+
+function checkWin(player){
+  const needed=3;
+
+  function good(cell){
+    return cell.owner===player && !cell.useless;
+  }
+
+  for(let r=0;r<boardSize;r++){
+    for(let c=0;c<boardSize;c++){
+
+      if(c+2<boardSize){
+        if(good(board[r][c])&&good(board[r][c+1])&&good(board[r][c+2]))return true;
+      }
+
+      if(r+2<boardSize){
+        if(good(board[r][c])&&good(board[r+1][c])&&good(board[r+2][c]))return true;
+      }
+
+      if(r+2<boardSize&&c+2<boardSize){
+        if(good(board[r][c])&&good(board[r+1][c+1])&&good(board[r+2][c+2]))return true;
+      }
+
+      if(r+2<boardSize&&c-2>=0){
+        if(good(board[r][c])&&good(board[r+1][c-1])&&good(board[r+2][c-2]))return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+function hasTwoInRow(player){
+  function good(cell){
+    return cell.owner===player && !cell.useless;
+  }
+
+  for(let r=0;r<boardSize;r++){
+    for(let c=0;c<boardSize;c++){
+
+      if(c+1<boardSize){
+        if(good(board[r][c])&&good(board[r][c+1]))return true;
+      }
+
+      if(r+1<boardSize){
+        if(good(board[r][c])&&good(board[r+1][c]))return true;
+      }
+
+      if(r+1<boardSize&&c+1<boardSize){
+        if(good(board[r][c])&&good(board[r+1][c+1]))return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+function unlockSecondAbilities(player){
+  if(hasTwoInRow(player)){
+    players.forEach((p,index)=>{
+      if(index!==player && !p.usedSecondAbility){
+        p.secondAbility=true;
+      }
+    });
+  }
+
+  updateUI();
+}
+
+function endTurn(){
+  if(gameOver)return;
+
+  players[currentPlayer].secondAbility=false;
+
+  secondCount=0;
+  destroyCount=0;
+  mode='normal';
+
+  currentPlayer=(currentPlayer+1)%players.length;
+
+  updateUI();
+}
+
+// MAIN ABILITY BUTTON
+
+document.getElementById('abilityBtn').onclick=function(){
+  if(gameOver)return;
+
+  const player=players[currentPlayer];
+
+  if(player.usedAbility){
+    alert('Ability already used');
+    return;
+  }
+
+  player.usedAbility=true;
+
+  if(player.shape==='X'){
+    mode='x-place';
+    updateUI('Place an X');
+  }
+
+  else if(player.shape==='O'){
+    mode='o-place';
+    updateUI('Place an O');
+  }
+
+  else if(player.shape==='Triangle'){
+    mode='triangle-place';
+    updateUI('Place a Triangle');
+  }
+
+  else if(player.shape==='Diamond'){
+    mode='diamond-place';
+    updateUI('Select one of your Diamonds to protect');
+  }
+};
+
+// SECOND ABILITY BUTTON
+
+document.getElementById('secondBtn').onclick=function(){
+  if(gameOver)return;
+
+  const player=players[currentPlayer];
+
+  if(!player.secondAbility){
+    alert('Second ability not unlocked');
+    return;
+  }
+
+  if(player.usedSecondAbility){
+    alert('You already used your second ability this game');
+    return;
+  }
+
+  player.secondAbility=false;
+  player.usedSecondAbility=true;
+
+  if(player.shape==='Diamond'){
+    mode='diamond-destroy-place';
+    updateUI('Place a Diamond');
+  }
+  else{
+    secondCount=2;
+    updateUI('Double Trouble active: place 2 shapes');
+  }
+};
+
+startGame();
+</script>
+</body>
+</html>
